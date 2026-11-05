@@ -1,22 +1,19 @@
 {
   "name": "enclaveai-smart-contracts",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Stellar Soroban smart contracts for EnclaveAI decentralized network",
   "main": "src/index.js",
   "scripts": {
-    "build": "soroban contract build",
-    "deploy": "soroban contract deploy",
-    "test": "soroban contract test",
-    "invoke": "soroban contract invoke",
-    "install": "soroban contract install"
+    "build": "cargo build --target wasm32v1-none --release",
+    "test": "cargo test",
+    "deploy": "node scripts/deploy.js"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^12.2.0",
-    "soroban-cli": "^1.2.0"
+    "@stellar/stellar-sdk": "^13.1.0"
   },
   "devDependencies": {
-    "typescript": "^5.0.0",
-    "@types/node": "^20.0.0"
+    "typescript": "^5.7.2",
+    "@types/node": "^22.10.2"
   },
   "keywords": [
     "stellar",
@@ -25,8 +22,9 @@
     "blockchain",
     "privacy",
     "tee",
-    "ai"
+    "ai",
+    "enclave"
   ],
-  "author": "EnclaveAI Team",
+  "author": "MajekLabs",
   "license": "MIT"
 }

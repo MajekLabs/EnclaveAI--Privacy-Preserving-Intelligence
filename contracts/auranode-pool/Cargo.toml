@@ -1,7 +1,10 @@
 [package]
 name = "auranode-pool"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
+description = "EnclaveAI / AuraNode Node Registration, Staking and Task Escrow Pool Soroban Contract"
+authors = ["MajekLabs", "EnclaveAI Team"]
+license = "MIT"
 
 [lib]
 crate-type = ["cdylib"]
