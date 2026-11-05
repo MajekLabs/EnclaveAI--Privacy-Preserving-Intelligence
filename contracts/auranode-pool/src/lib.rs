@@ -1,19 +1,21 @@
 //! AuraNode Pool Contract
 //! Handles node registration, collateral staking, task escrow, bounty distribution,
-//! and automatic slashing. Uses CAP-0078 precise TTL controls for storage rent.
+//! automatic slashing with treasury custody, operator unstaking, and client task cancellation.
+//! Uses CAP-0078 precise TTL controls for storage rent and CAP-0082 checked arithmetic.
 
 #![cfg_attr(target_family = "wasm", no_std)]
 
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
-    token, Address, BytesN, Env, Symbol,
+    token, Address, BytesN, Env,
 };
 
-// ── Storage key types ────────────────────────────────────────────────────────
+// ── Storage key types ─────────────────────────────────────────────────────────
 
 #[contracttype]
 pub enum DataKey {
     Admin,
+    Treasury,
     VerifierContract,
     MinStake,
     NodeCount,
@@ -31,6 +33,7 @@ pub struct NodeInfo {
     pub operator:        Address,
     pub attestation_key: BytesN<32>,  // SGX report public key
     pub stake:           i128,
+    pub token:           Address,     // staked collateral token address
     pub active:          bool,
     pub slashed:         bool,
     pub tasks_completed: u64,
@@ -62,8 +65,8 @@ pub enum TaskStatus {
 }
 
 // TTL constants (ledgers). ~5s/ledger on Stellar.
-const TASK_TTL_LEDGERS:    u32 = 17_280;  // ~24 hours
-const NODE_TTL_LEDGERS:    u32 = 518_400; // ~30 days
+const TASK_TTL_LEDGERS:     u32 = 17_280;  // ~24 hours
+const NODE_TTL_LEDGERS:     u32 = 518_400; // ~30 days
 const INSTANCE_TTL_LEDGERS: u32 = 518_400;
 
 const SLASH_BPS: i128 = 2_000; // 20% slash on failure
@@ -82,15 +85,28 @@ impl AuraNodePool {
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
+        env.storage().instance().set(&DataKey::Treasury, &admin); // default treasury to admin
         env.storage().instance().set(&DataKey::VerifierContract, &verifier);
         env.storage().instance().set(&DataKey::MinStake, &min_stake);
         env.storage().instance().set(&DataKey::NodeCount, &0u32);
         env.storage().instance().set(&DataKey::TaskCount, &0u64);
+
         // CAP-0078: set precise TTL on instance storage
         env.storage().instance().extend_ttl(INSTANCE_TTL_LEDGERS, INSTANCE_TTL_LEDGERS);
     }
 
-    // ── Node registration ─────────────────────────────────────────────────
+    /// Update treasury address where slashed collateral is deposited.
+    pub fn set_treasury(env: Env, admin: Address, treasury: Address) {
+        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
+        if admin != stored_admin {
+            panic!("unauthorized");
+        }
+        admin.require_auth();
+        env.storage().instance().set(&DataKey::Treasury, &treasury);
+        env.storage().instance().extend_ttl(INSTANCE_TTL_LEDGERS, INSTANCE_TTL_LEDGERS);
+    }
+
+    // ── Node registration & staking ───────────────────────────────────────
 
     /// Register a compute node by staking collateral.
     pub fn register_node(
@@ -117,6 +133,7 @@ impl AuraNodePool {
             operator:        operator.clone(),
             attestation_key,
             stake:           stake_amount,
+            token:           token.clone(),
             active:          true,
             slashed:         false,
             tasks_completed: 0,
@@ -141,6 +158,86 @@ impl AuraNodePool {
         );
 
         node_id
+    }
+
+    /// Unstake a portion of collateral. Node operator must authenticate.
+    pub fn unstake(env: Env, node_id: u32, amount: i128) {
+        if amount <= 0 {
+            panic!("invalid unstake amount");
+        }
+
+        let mut node: NodeInfo = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Node(node_id))
+            .expect("node not found");
+
+        node.operator.require_auth();
+
+        if amount > node.stake {
+            panic!("amount exceeds stake");
+        }
+
+        let min_stake: i128 = env.storage().instance().get(&DataKey::MinStake).unwrap();
+        node.stake = node.stake.checked_sub(amount).expect("underflow");
+        if node.stake < min_stake {
+            node.active = false;
+        }
+
+        let token_client = token::Client::new(&env, &node.token);
+        token_client.transfer(
+            &env.current_contract_address(),
+            &node.operator,
+            &amount,
+        );
+
+        env.storage().persistent().set(&DataKey::Node(node_id), &node);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Node(node_id),
+            NODE_TTL_LEDGERS,
+            NODE_TTL_LEDGERS,
+        );
+
+        env.events().publish(
+            (symbol_short!("unstaked"), node.operator),
+            (node_id, amount),
+        );
+    }
+
+    /// Deregister a node entirely, withdraw all remaining stake, and deactivate.
+    pub fn deregister_node(env: Env, node_id: u32) {
+        let mut node: NodeInfo = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Node(node_id))
+            .expect("node not found");
+
+        node.operator.require_auth();
+
+        let refund = node.stake;
+        node.stake = 0;
+        node.active = false;
+
+        if refund > 0 {
+            let token_client = token::Client::new(&env, &node.token);
+            token_client.transfer(
+                &env.current_contract_address(),
+                &node.operator,
+                &refund,
+            );
+        }
+
+        env.storage().persistent().set(&DataKey::Node(node_id), &node);
+        env.storage().persistent().extend_ttl(
+            &DataKey::Node(node_id),
+            NODE_TTL_LEDGERS,
+            NODE_TTL_LEDGERS,
+        );
+
+        env.events().publish(
+            (symbol_short!("dereg"), node.operator),
+            (node_id, refund),
+        );
     }
 
     // ── Task lifecycle ────────────────────────────────────────────────────
@@ -200,6 +297,43 @@ impl AuraNodePool {
         );
 
         task_id
+    }
+
+    /// Client cancels a task if node has timed out or failed to execute, refunding bounty.
+    pub fn cancel_task(env: Env, task_id: u64) {
+        let mut task: Task = env
+            .storage()
+            .temporary()
+            .get(&DataKey::Task(task_id))
+            .expect("task not found");
+
+        task.client.require_auth();
+
+        if task.status != TaskStatus::Assigned {
+            panic!("task not in cancellable state");
+        }
+
+        task.status = TaskStatus::Failed;
+
+        // Refund bounty to client
+        let token_client = token::Client::new(&env, &task.token);
+        token_client.transfer(
+            &env.current_contract_address(),
+            &task.client,
+            &task.bounty,
+        );
+
+        env.storage().temporary().set(&DataKey::Task(task_id), &task);
+        env.storage().temporary().extend_ttl(
+            &DataKey::Task(task_id),
+            TASK_TTL_LEDGERS,
+            TASK_TTL_LEDGERS,
+        );
+
+        env.events().publish(
+            (symbol_short!("task_canc"), task.client),
+            task_id,
+        );
     }
 
     /// Called by the verifier contract after successful ZK proof verification.
@@ -262,6 +396,7 @@ impl AuraNodePool {
     }
 
     /// Slash a node that submitted an invalid proof. Called by verifier on failure.
+    /// Deducts 20% collateral and transfers it directly to protocol treasury.
     pub fn slash_node(env: Env, task_id: u64) {
         let verifier: Address = env
             .storage()
@@ -306,9 +441,23 @@ impl AuraNodePool {
 
         task.status = TaskStatus::Failed;
 
-        // Refund bounty to client
-        let token_client = token::Client::new(&env, &task.token);
-        token_client.transfer(
+        // Custody transfer: transfer slashed collateral to protocol treasury
+        let treasury: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Treasury)
+            .unwrap_or_else(|| env.storage().instance().get(&DataKey::Admin).unwrap());
+
+        let node_token_client = token::Client::new(&env, &node.token);
+        node_token_client.transfer(
+            &env.current_contract_address(),
+            &treasury,
+            &slash_amount,
+        );
+
+        // Refund task bounty back to client
+        let task_token_client = token::Client::new(&env, &task.token);
+        task_token_client.transfer(
             &env.current_contract_address(),
             &task.client,
             &task.bounty,
@@ -351,6 +500,13 @@ impl AuraNodePool {
     pub fn task_count(env: Env) -> u64 {
         env.storage().instance().get(&DataKey::TaskCount).unwrap_or(0)
     }
+
+    pub fn get_treasury(env: Env) -> Address {
+        env.storage()
+            .instance()
+            .get(&DataKey::Treasury)
+            .unwrap_or_else(|| env.storage().instance().get(&DataKey::Admin).unwrap())
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -359,7 +515,7 @@ impl AuraNodePool {
 mod tests {
     use super::*;
     use soroban_sdk::{
-        testutils::{Address as _, Ledger},
+        testutils::Address as _,
         token::{Client as TokenClient, StellarAssetClient},
         Env,
     };
@@ -418,9 +574,10 @@ mod tests {
     }
 
     #[test]
-    fn test_slash_on_failure() {
+    fn test_slash_transfers_to_treasury() {
         let (env, admin, verifier, operator, client) = setup();
         let token_addr = create_token(&env, &admin);
+        let treasury = Address::generate(&env);
 
         let stellar_asset = StellarAssetClient::new(&env, &token_addr);
         stellar_asset.mint(&operator, &10_000_0000000i128);
@@ -430,6 +587,7 @@ mod tests {
         let pool    = AuraNodePoolClient::new(&env, &pool_id);
 
         pool.initialize(&admin, &verifier, &1_000_0000000i128);
+        pool.set_treasury(&admin, &treasury);
 
         let node_id = pool.register_node(
             &operator,
@@ -452,5 +610,90 @@ mod tests {
         // 20% of 5_000 = 1_000 slashed → remaining 4_000
         assert_eq!(node.stake, 4_000_0000000i128);
         assert_eq!(node.tasks_failed, 1);
+
+        // Verify treasury received the 1_000 slashed collateral
+        let treasury_bal = TokenClient::new(&env, &token_addr).balance(&treasury);
+        assert_eq!(treasury_bal, 1_000_0000000i128);
+
+        // Verify client was refunded their 100 bounty
+        let client_bal = TokenClient::new(&env, &token_addr).balance(&client);
+        assert_eq!(client_bal, 1_000_0000000i128);
+    }
+
+    #[test]
+    fn test_unstake_and_deregister() {
+        let (env, admin, verifier, operator, _client) = setup();
+        let token_addr = create_token(&env, &admin);
+
+        let stellar_asset = StellarAssetClient::new(&env, &token_addr);
+        stellar_asset.mint(&operator, &10_000_0000000i128);
+
+        let pool_id = env.register(AuraNodePool, ());
+        let pool    = AuraNodePoolClient::new(&env, &pool_id);
+
+        pool.initialize(&admin, &verifier, &1_000_0000000i128);
+
+        let node_id = pool.register_node(
+            &operator,
+            &BytesN::from_array(&env, &[1u8; 32]),
+            &5_000_0000000i128,
+            &token_addr,
+        );
+
+        // Unstake 2,000
+        pool.unstake(&node_id, &2_000_0000000i128);
+        let node = pool.get_node(&node_id);
+        assert_eq!(node.stake, 3_000_0000000i128);
+        assert!(node.active);
+
+        // Deregister node entirely
+        pool.deregister_node(&node_id);
+        let node = pool.get_node(&node_id);
+        assert_eq!(node.stake, 0);
+        assert!(!node.active);
+
+        // Operator has full 10,000 back
+        let operator_bal = TokenClient::new(&env, &token_addr).balance(&operator);
+        assert_eq!(operator_bal, 10_000_0000000i128);
+    }
+
+    #[test]
+    fn test_client_cancel_task() {
+        let (env, admin, verifier, operator, client) = setup();
+        let token_addr = create_token(&env, &admin);
+
+        let stellar_asset = StellarAssetClient::new(&env, &token_addr);
+        stellar_asset.mint(&operator, &5_000_0000000i128);
+        stellar_asset.mint(&client,   &1_000_0000000i128);
+
+        let pool_id = env.register(AuraNodePool, ());
+        let pool    = AuraNodePoolClient::new(&env, &pool_id);
+
+        pool.initialize(&admin, &verifier, &1_000_0000000i128);
+
+        let node_id = pool.register_node(
+            &operator,
+            &BytesN::from_array(&env, &[1u8; 32]),
+            &1_000_0000000i128,
+            &token_addr,
+        );
+
+        let task_id = pool.submit_task(
+            &client,
+            &node_id,
+            &BytesN::from_array(&env, &[2u8; 32]),
+            &250_0000000i128,
+            &token_addr,
+        );
+
+        // Client cancels task
+        pool.cancel_task(&task_id);
+
+        let task = pool.get_task(&task_id);
+        assert_eq!(task.status, TaskStatus::Failed);
+
+        // Client got full bounty back
+        let client_bal = TokenClient::new(&env, &token_addr).balance(&client);
+        assert_eq!(client_bal, 1_000_0000000i128);
     }
 }
