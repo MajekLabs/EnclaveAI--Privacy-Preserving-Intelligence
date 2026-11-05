@@ -30,11 +30,15 @@
     "test:contracts": "cargo test --workspace",
     "test:frontend": "cd frontend && npm test",
     "test:backend": "cd backend && npm test",
-    "test:integration": "node tests/integration/api.test.js",
+    "test:integration": "jest tests/integration/api.test.js --forceExit",
     "lint:frontend": "cd frontend && npm run lint",
     "lint:contracts": "cargo clippy --all-targets -- -D warnings",
     "format:contracts": "cargo fmt --all -- --check",
     "sandbox": "bash scripts/launch-sandbox.sh"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^6.3.3"
   },
   "workspaces": [
     "frontend",
