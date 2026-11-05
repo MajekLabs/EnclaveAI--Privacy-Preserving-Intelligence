@@ -99,7 +99,6 @@ temp/
 
 # Rust target directory
 target/
-Cargo.lock
 
 # Docker
 .dockerignore
