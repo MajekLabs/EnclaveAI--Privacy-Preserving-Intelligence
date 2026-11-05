@@ -227,6 +227,7 @@ mod auranode_pool_interface {
     use soroban_sdk::{contractclient, BytesN, Env};
 
     #[contractclient(name = "Client")]
+    #[allow(dead_code)]
     pub trait AuraNodePoolInterface {
         fn complete_task(env: Env, task_id: u64, proof_hash: BytesN<32>);
         fn slash_node(env: Env, task_id: u64);
