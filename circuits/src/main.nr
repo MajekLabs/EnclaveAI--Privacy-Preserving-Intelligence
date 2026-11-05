@@ -96,3 +96,50 @@ fn test_valid_proof() {
 
     main(task_id, output_hash, model_hash, model_output, model_key_nonce, trace);
 }
+
+#[test(should_fail_with = "task_id must be non-zero")]
+fn test_zero_task_id_fails() {
+    let model_output: [u8; 64] = [0xab; 64];
+    let output_fields: [Field; 64] = model_output.map(|b| b as Field);
+
+    let task_id: Field = 0;
+    let model_hash = ModelHash { lo: 0x1234, hi: 0x5678 };
+
+    let model_key_nonce = std::hash::pedersen_hash([model_hash.lo, model_hash.hi, task_id]);
+
+    let output_lo = std::hash::pedersen_hash(output_fields.as_slice());
+    let output_hi = std::hash::pedersen_hash([output_lo, model_key_nonce]);
+    let output_hash = OutputHash { lo: output_lo, hi: output_hi };
+
+    let mut trace: [Field; 8] = [0; 8];
+    trace[0] = output_fields[0];
+    for i in 0..7 {
+        trace[i + 1] = std::hash::pedersen_hash([trace[i], output_fields[i * 8]]);
+    }
+
+    main(task_id, output_hash, model_hash, model_output, model_key_nonce, trace);
+}
+
+#[test(should_fail_with = "output hash lo mismatch")]
+fn test_invalid_output_fails() {
+    let model_output: [u8; 64] = [0xab; 64];
+    let output_fields: [Field; 64] = model_output.map(|b| b as Field);
+
+    let task_id: Field = 42;
+    let model_hash = ModelHash { lo: 0x1234, hi: 0x5678 };
+
+    let model_key_nonce = std::hash::pedersen_hash([model_hash.lo, model_hash.hi, task_id]);
+
+    let output_lo = std::hash::pedersen_hash(output_fields.as_slice());
+    let output_hi = std::hash::pedersen_hash([output_lo, model_key_nonce]);
+    // Tampered output hash lo
+    let output_hash = OutputHash { lo: output_lo + 1, hi: output_hi };
+
+    let mut trace: [Field; 8] = [0; 8];
+    trace[0] = output_fields[0];
+    for i in 0..7 {
+        trace[i + 1] = std::hash::pedersen_hash([trace[i], output_fields[i * 8]]);
+    }
+
+    main(task_id, output_hash, model_hash, model_output, model_key_nonce, trace);
+}
