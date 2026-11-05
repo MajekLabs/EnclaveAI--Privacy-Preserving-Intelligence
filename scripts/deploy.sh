@@ -1,102 +1,49 @@
 #!/bin/bash
+# scripts/deploy.sh — Production container build and deployment script for EnclaveAI
+# Usage: ./scripts/deploy.sh [environment] [network]
 
-# EnclaveAI Deployment Script
-# This script deploys EnclaveAI to a production environment
+set -euo pipefail
 
-set -e
-
-# Configuration
 ENVIRONMENT=${1:-production}
-NETWORK=${2:-mainnet}
-REGION=${3:-us-west-2}
+NETWORK=${2:-testnet}
+REGION=${3:-us-east-1}
 
-echo "Deploying EnclaveAI to $ENVIRONMENT environment on $NETWORK..."
+echo "=========================================================="
+echo "    Deploying EnclaveAI ($ENVIRONMENT environment / $NETWORK)   "
+echo "=========================================================="
 
-# Check if AWS CLI is installed
-if ! command -v aws &> /dev/null; then
-    echo "AWS CLI is not installed. Please install AWS CLI"
-    exit 1
-fi
-
-# Check if kubectl is installed
-if ! command -v kubectl &> /dev/null; then
-    echo "kubectl is not installed. Please install kubectl"
-    exit 1
-fi
-
-# Build Docker images
-echo "Building Docker images..."
+# 1. Build Production Docker Images
+echo ""
+echo "==> [1/3] Building container images..."
 docker build -t enclaveai/frontend:latest ./frontend
 docker build -t enclaveai/backend:latest ./backend
+docker build -t enclaveai/node-daemon:latest -f node-daemon/Dockerfile .
 
-# Tag images for ECR
-AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-ECR_REGISTRY="$AWS_ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com"
+echo "✓ Frontend, Backend, and Node-Daemon Docker images built successfully."
 
-echo "Tagging images for ECR..."
-docker tag enclaveai/frontend:latest $ECR_REGISTRY/enclaveai/frontend:latest
-docker tag enclaveai/backend:latest $ECR_REGISTRY/enclaveai/backend:latest
-
-# Push to ECR
-echo "Pushing images to ECR..."
-aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ECR_REGISTRY
-docker push $ECR_REGISTRY/enclaveai/frontend:latest
-docker push $ECR_REGISTRY/enclaveai/backend:latest
-
-# Deploy smart contracts
-echo "Deploying smart contracts to $NETWORK..."
-cd smart-contracts
-if [ "$NETWORK" = "mainnet" ]; then
-    cargo build --release --target wasm32-unknown-unknown
-    soroban contract deploy \
-        --wasm target/wasm32-unknown-unknown/release/enclaveai_contract.wasm \
-        --source $STELLAR_SECRET_KEY \
-        --network mainnet
+# 2. Deploy Smart Contracts to Stellar
+echo ""
+echo "==> [2/3] Deploying smart contracts to Stellar ($NETWORK)..."
+if [ "$NETWORK" = "testnet" ]; then
+    bash scripts/deploy-contracts.sh
 else
-    cargo build --release --target wasm32-unknown-unknown
-    soroban contract deploy \
-        --wasm target/wasm32-unknown-unknown/release/enclaveai_contract.wasm \
-        --source $STELLAR_SECRET_KEY \
-        --network testnet
-fi
-cd ..
-
-# Deploy to Kubernetes
-echo "Deploying to Kubernetes..."
-kubectl apply -f k8s/namespace.yaml
-kubectl apply -f k8s/configmap.yaml
-kubectl apply -f k8s/secrets.yaml
-kubectl apply -f k8s/redis.yaml
-kubectl apply -f k8s/backend-deployment.yaml
-kubectl apply -f k8s/frontend-deployment.yaml
-kubectl apply -f k8s/services.yaml
-kubectl apply -f k8s/ingress.yaml
-
-# Wait for deployments
-echo "Waiting for deployments to be ready..."
-kubectl rollout status deployment/backend -n enclaveai --timeout=300s
-kubectl rollout status deployment/frontend -n enclaveai --timeout=300s
-
-# Get external IP
-EXTERNAL_IP=$(kubectl get ingress enclaveai-ingress -n enclaveai -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
-
-echo "Deployment completed successfully!"
-echo "Application is available at: http://$EXTERNAL_IP"
-echo "API is available at: http://api.$EXTERNAL_IP"
-
-# Run health checks
-echo "Running health checks..."
-sleep 30
-
-FRONTEND_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://$EXTERNAL_IP/health)
-BACKEND_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://api.$EXTERNAL_IP/health)
-
-if [ "$FRONTEND_STATUS" = "200" ] && [ "$BACKEND_STATUS" = "200" ]; then
-    echo "All services are healthy!"
-else
-    echo "Some services may not be ready yet. Please check the logs:"
-    echo "kubectl logs -n enclaveai deployment/backend"
-    echo "kubectl logs -n enclaveai deployment/frontend"
+    echo "For mainnet deployment, ensure DEPLOYER secret key and funded account are set."
+    echo "Execute: stellar contract deploy --wasm <wasm-path> --network mainnet --source <mainnet-secret>"
 fi
 
-echo "Deployment completed. Please update your DNS records to point to $EXTERNAL_IP"
+# 3. Production Deployment Execution
+echo ""
+echo "==> [3/3] Orchestrating service deployment..."
+if command -v docker-compose &>/dev/null; then
+    echo "Starting production services via docker-compose..."
+    docker-compose -f docker-compose.yml up -d --remove-orphans
+    echo "✓ Services running in background:"
+    docker-compose ps
+else
+    echo "Docker compose not found. Images are built and ready for container orchestration."
+fi
+
+echo ""
+echo "=========================================================="
+echo "✓ EnclaveAI Deployment process completed!"
+echo "=========================================================="
