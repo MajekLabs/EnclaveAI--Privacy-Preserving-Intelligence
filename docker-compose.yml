@@ -10,6 +10,9 @@ services:
     environment:
       - NEXT_PUBLIC_API_URL=http://localhost:3001
       - NEXT_PUBLIC_STELLAR_NETWORK=testnet
+      - NEXT_PUBLIC_POOL_CONTRACT_ID=${POOL_CONTRACT_ID:-CDGW4Y626MRU3MSXH4HUKEQWIQS6UAKAOTZCE7PR7OVAUK5J7UDRFLXB}
+      - NEXT_PUBLIC_VERIFIER_CONTRACT_ID=${VERIFIER_CONTRACT_ID:-CDT4P3FKFLT7K7R6S3VVDXTTDE4SKOOFN4C4LIU7TI37U7LSRX4TRJBS}
+      - NEXT_PUBLIC_SOROBAN_RPC_URL=${SOROBAN_RPC_URL:-https://soroban-testnet.stellar.org}
     volumes:
       - ./frontend:/app
       - /app/node_modules
@@ -33,25 +36,21 @@ services:
     volumes:
       - ./backend:/app
       - /app/node_modules
-    depends_on:
-      - redis
     command: npm run dev
 
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    command: redis-server --appendonly yes
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-volumes:
-  redis_data:
+  node-daemon:
+    build:
+      context: .
+      dockerfile: node-daemon/Dockerfile
+    environment:
+      - HORIZON_URL=https://horizon-testnet.stellar.org
+      - POOL_CONTRACT_ID=${POOL_CONTRACT_ID:-CDGW4Y626MRU3MSXH4HUKEQWIQS6UAKAOTZCE7PR7OVAUK5J7UDRFLXB}
+      - VERIFIER_CONTRACT_ID=${VERIFIER_CONTRACT_ID:-CDT4P3FKFLT7K7R6S3VVDXTTDE4SKOOFN4C4LIU7TI37U7LSRX4TRJBS}
+      - SOROBAN_RPC_URL=https://soroban-testnet.stellar.org
+      - NODE_SECRET_KEY=${NODE_SECRET_KEY:-SDUMMYSECRETKEYFORLOCALDEMONSTRATIONPURPOSES}
+    depends_on:
+      - backend
+    restart: on-failure
 
 networks:
   default:
