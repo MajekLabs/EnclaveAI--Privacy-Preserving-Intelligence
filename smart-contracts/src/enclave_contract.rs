@@ -1,7 +1,6 @@
 //! EnclaveAI Smart Contract — Stellar Soroban
-//! Thin compatibility shim that delegates to the auranode-pool architecture.
+//! Core contract for node staking, task escrow, and proof-gated settlement.
 //! Uses CAP-0078 precise TTL, CAP-0082 checked arithmetic, proper token transfers.
-
 
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short,
@@ -13,6 +12,7 @@ use soroban_sdk::{
 #[contracttype]
 pub enum DataKey {
     Admin,
+    Verifier,
     MinStake,
     NodeCount,
     TaskCount,
@@ -56,12 +56,13 @@ pub struct EnclaveAIContract;
 
 #[contractimpl]
 impl EnclaveAIContract {
-    pub fn initialize(env: Env, admin: Address, min_stake: i128) {
+    pub fn initialize(env: Env, admin: Address, verifier: Address, min_stake: i128) {
         if env.storage().instance().has(&DataKey::Admin) {
             panic!("already initialized");
         }
         admin.require_auth();
         env.storage().instance().set(&DataKey::Admin, &admin);
+        env.storage().instance().set(&DataKey::Verifier, &verifier);
         env.storage().instance().set(&DataKey::MinStake, &min_stake);
         env.storage().instance().set(&DataKey::NodeCount, &0u32);
         env.storage().instance().set(&DataKey::TaskCount, &0u64);
@@ -129,9 +130,11 @@ impl EnclaveAIContract {
         task_id
     }
 
-    /// Mark task complete, release bounty to node operator.
-    pub fn complete_task(env: Env, caller: Address, task_id: u64) {
-        caller.require_auth();
+    /// Mark task complete, release bounty to node operator. Only callable by authorized verifier.
+    pub fn complete_task(env: Env, task_id: u64) {
+        let verifier: Address = env.storage().instance().get(&DataKey::Verifier).expect("verifier not set");
+        verifier.require_auth();
+
         let mut task: Task = env.storage().temporary()
             .get(&DataKey::Task(task_id)).expect("task not found");
         if task.completed { panic!("already completed"); }
@@ -152,9 +155,11 @@ impl EnclaveAIContract {
         env.events().publish((symbol_short!("task_ok"), task.node_id), task_id);
     }
 
-    /// Slash node stake on invalid proof, refund bounty to client.
-    pub fn slash_node(env: Env, caller: Address, task_id: u64) {
-        caller.require_auth();
+    /// Slash node stake on invalid proof, refund bounty to client. Only callable by authorized verifier.
+    pub fn slash_node(env: Env, task_id: u64) {
+        let verifier: Address = env.storage().instance().get(&DataKey::Verifier).expect("verifier not set");
+        verifier.require_auth();
+
         let mut task: Task = env.storage().temporary()
             .get(&DataKey::Task(task_id)).expect("task not found");
         if task.completed { panic!("task already settled"); }
@@ -184,6 +189,10 @@ impl EnclaveAIContract {
         env.storage().persistent().get(&DataKey::Node(node_id)).expect("not found")
     }
 
+    pub fn get_task(env: Env, task_id: u64) -> Task {
+        env.storage().temporary().get(&DataKey::Task(task_id)).expect("not found")
+    }
+
     pub fn node_count(env: Env) -> u32 {
         env.storage().instance().get(&DataKey::NodeCount).unwrap_or(0)
     }
@@ -209,6 +218,7 @@ mod tests {
         let env = Env::default();
         env.mock_all_auths();
         let admin    = Address::generate(&env);
+        let verifier = Address::generate(&env);
         let operator = Address::generate(&env);
         let client   = Address::generate(&env);
 
@@ -219,7 +229,7 @@ mod tests {
         let cid = env.register(EnclaveAIContract, ());
         let c   = EnclaveAIContractClient::new(&env, &cid);
 
-        c.initialize(&admin, &1_000_0000000i128);
+        c.initialize(&admin, &verifier, &1_000_0000000i128);
 
         let node_id = c.register_node(
             &operator,
@@ -237,5 +247,12 @@ mod tests {
             &token_addr,
         );
         assert_eq!(task_id, 0);
+
+        // Verify task completion by verifier releases bounty
+        c.complete_task(&task_id);
+        let task = c.get_task(&task_id);
+        assert!(task.completed);
+        let node = c.get_node(&node_id);
+        assert_eq!(node.tasks_completed, 1);
     }
 }
