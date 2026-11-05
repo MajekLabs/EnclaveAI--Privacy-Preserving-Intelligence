@@ -1,0 +1,72 @@
+name: "🐛 Bug Report"
+description: "File an actionable bug report to help improve EnclaveAI"
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in EnclaveAI! Please provide as much context as possible to help reproduce and resolve it quickly.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      description: Which part of the EnclaveAI stack is encountering the issue?
+      options:
+        - Soroban Smart Contracts (contracts/auranode-pool, auranode-verifier)
+        - Compatibility Contract (smart-contracts/enclaveai-contract)
+        - Node Daemon & SGX Enclave Runner (node-daemon/)
+        - Noir ZK Circuits (circuits/)
+        - Frontend Web Application (frontend/)
+        - Backend Services & APIs (backend/)
+        - DevOps, Docker & CI/CD (.github/workflows/)
+        - Documentation & Scripts
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: A clear and concise description of the bug.
+      placeholder: "When invoking complete_task with an invalid proof, the contract should..."
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps To Reproduce
+      description: Exact steps, CLI commands, or API requests to reproduce the behavior.
+      placeholder: |
+        1. Run `cargo test -p auranode-pool`
+        2. Execute step...
+        3. See error...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+      placeholder: "The transaction simulation should fail with error code 103..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs / Terminal Output / Screenshots
+      description: Please copy and paste any relevant logs, terminal output, or stack traces.
+      render: shell
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment Info
+      description: Details about your local setup.
+      value: |
+        - OS: [e.g. Ubuntu 24.04, macOS Sonoma, Windows 11]
+        - Rust Toolchain: [e.g. rustc 1.84.0]
+        - Stellar CLI: [e.g. 26.0.0]
+        - Node.js Version: [e.g. 20.18.0]
+        - Nargo Version: [e.g. 0.36.0]
+        - Freighter Wallet Version: [e.g. 3.0.0]
+    validations:
+      required: false
