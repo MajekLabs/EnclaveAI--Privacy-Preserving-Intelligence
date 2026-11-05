@@ -41,7 +41,9 @@ async function submitTaskViaFreighter(
   // For testnet demo we use the native XLM token address
   const nativeTokenId = StellarSdk.Asset.native().contractId(NETWORK_PASSPHRASE);
 
-  const hashBytes = Buffer.from(payloadHash, "hex");
+  const hashBytes = typeof Buffer !== "undefined"
+    ? Buffer.from(payloadHash, "hex")
+    : Uint8Array.from(payloadHash.match(/.{1,2}/g)?.map((byte) => parseInt(byte, 16)) || []);
 
   const tx = new StellarSdk.TransactionBuilder(account, {
     fee: "1000000", // 0.1 XLM max fee
