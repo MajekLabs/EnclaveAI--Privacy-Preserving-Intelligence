@@ -17,20 +17,21 @@ pub struct EnclaveOutput {
 
 // ── BN254 UltraPlonk proof (matches on-chain PlonkProof struct) ───────────────
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proof {
-    pub w_comm:   [u8; 32],
-    pub t_comm:   [u8; 32],
-    pub z_eval:   [u8; 32],
-    pub r_comm:   [u8; 32],
-    pub w_zeta:   [u8; 32],
-    pub w_zeta_w: [u8; 32],
+    pub w_comm:   [u8; 64], // BN254 G1 affine uncompressed coordinates (64 bytes X || Y)
+    pub t_comm:   [u8; 64], // BN254 G1 affine uncompressed coordinates (64 bytes X || Y)
+    pub z_eval:   [u8; 32], // Fr scalar (32 bytes)
+    pub r_comm:   [u8; 64], // BN254 G1 affine uncompressed coordinates (64 bytes X || Y)
+    pub w_zeta:   [u8; 64], // BN254 G1 affine uncompressed coordinates (64 bytes X || Y)
+    pub w_zeta_w: [u8; 64], // BN254 G1 affine uncompressed coordinates (64 bytes X || Y)
 }
 
 // ── SGX attestation report (simplified) ──────────────────────────────────────
 
 pub struct AttestationReport {
-    pub mrenclave:  [u8; 32], // measurement of enclave code
-    pub mrsigner:   [u8; 32], // measurement of signing key
+    pub mrenclave:   [u8; 32], // measurement of enclave code
+    pub mrsigner:    [u8; 32], // measurement of signing key
     pub report_data: [u8; 64],
 }
 
@@ -67,17 +68,17 @@ pub async fn generate_proof(output: &EnclaveOutput) -> Result<Proof> {
     // In production:
     //   1. Write Prover.toml with output_hash, model_hash, task_id
     //   2. Shell out: `nargo prove --package inference_verify`
-    //   3. Parse the resulting proof file into BN254 curve points
+    //   3. Parse the resulting proof file into uncompressed BN254 G1 curve points (64 bytes each)
     //
     // Here we derive deterministic mock curve points from the output hash
-    // so the structure is correct for testing the on-chain verifier interface.
+    // matching the exact BytesN<64> structure for the on-chain verifier interface.
 
-    let w_comm   = derive_point(&output.output_hash, b"w_comm");
-    let t_comm   = derive_point(&output.output_hash, b"t_comm");
+    let w_comm   = derive_point_g1(&output.output_hash, b"w_comm");
+    let t_comm   = derive_point_g1(&output.output_hash, b"t_comm");
     let z_eval   = derive_scalar(&output.output_hash, b"z_eval");
-    let r_comm   = derive_point(&output.output_hash, b"r_comm");
-    let w_zeta   = derive_point(&output.output_hash, b"w_zeta");
-    let w_zeta_w = derive_point(&output.output_hash, b"w_zeta_w");
+    let r_comm   = derive_point_g1(&output.output_hash, b"r_comm");
+    let w_zeta   = derive_point_g1(&output.output_hash, b"w_zeta");
+    let w_zeta_w = derive_point_g1(&output.output_hash, b"w_zeta_w");
 
     Ok(Proof { w_comm, t_comm, z_eval, r_comm, w_zeta, w_zeta_w })
 }
@@ -91,8 +92,8 @@ fn attest_enclave(payload_hash: &[u8; 32]) -> Result<AttestationReport> {
     report_data[..32].copy_from_slice(payload_hash);
 
     Ok(AttestationReport {
-        mrenclave:   derive_point(payload_hash, b"mrenclave"),
-        mrsigner:    derive_point(payload_hash, b"mrsigner"),
+        mrenclave:   derive_point_32(payload_hash, b"mrenclave"),
+        mrsigner:    derive_point_32(payload_hash, b"mrsigner"),
         report_data,
     })
 }
@@ -106,13 +107,65 @@ fn simulate_model_execution(payload_hash: &[u8; 32]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-fn derive_point(seed: &[u8; 32], label: &[u8]) -> [u8; 32] {
+pub fn derive_point_32(seed: &[u8; 32], label: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(label);
     h.update(seed);
     h.finalize().into()
 }
 
-fn derive_scalar(seed: &[u8; 32], label: &[u8]) -> [u8; 32] {
-    derive_point(seed, label)
+/// Derives deterministic 64-byte uncompressed BN254 G1 affine coordinates (32 bytes X || 32 bytes Y)
+pub fn derive_point_g1(seed: &[u8; 32], label: &[u8]) -> [u8; 64] {
+    let mut x_hasher = Sha256::new();
+    x_hasher.update(label);
+    x_hasher.update(b"_x_coord");
+    x_hasher.update(seed);
+    let x = x_hasher.finalize();
+
+    let mut y_hasher = Sha256::new();
+    y_hasher.update(label);
+    y_hasher.update(b"_y_coord");
+    y_hasher.update(seed);
+    let y = y_hasher.finalize();
+
+    let mut out = [0u8; 64];
+    out[..32].copy_from_slice(&x);
+    out[32..].copy_from_slice(&y);
+    out
+}
+
+pub fn derive_scalar(seed: &[u8; 32], label: &[u8]) -> [u8; 32] {
+    derive_point_32(seed, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_inference_and_proof_generation() {
+        let payload = [0x42u8; 32];
+        let output = run_inference(&payload).await.expect("inference failed");
+        assert_ne!(output.output_hash, [0u8; 32]);
+        assert_eq!(output.model_hash.len(), 32);
+
+        let proof = generate_proof(&output).await.expect("proof generation failed");
+        assert_eq!(proof.w_comm.len(), 64);
+        assert_eq!(proof.t_comm.len(), 64);
+        assert_eq!(proof.z_eval.len(), 32);
+        assert_eq!(proof.r_comm.len(), 64);
+        assert_eq!(proof.w_zeta.len(), 64);
+        assert_eq!(proof.w_zeta_w.len(), 64);
+    }
+
+    #[test]
+    fn test_point_g1_derivation() {
+        let seed = [7u8; 32];
+        let p1 = derive_point_g1(&seed, b"w_comm");
+        let p2 = derive_point_g1(&seed, b"w_comm");
+        let p3 = derive_point_g1(&seed, b"t_comm");
+        assert_eq!(p1, p2);
+        assert_ne!(p1, p3);
+        assert_eq!(p1.len(), 64);
+    }
 }
