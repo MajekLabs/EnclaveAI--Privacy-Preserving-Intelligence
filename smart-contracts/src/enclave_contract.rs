@@ -255,4 +255,44 @@ mod tests {
         let node = c.get_node(&node_id);
         assert_eq!(node.tasks_completed, 1);
     }
+
+    #[test]
+    fn test_slash_node_by_verifier() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin    = Address::generate(&env);
+        let verifier = Address::generate(&env);
+        let operator = Address::generate(&env);
+        let client   = Address::generate(&env);
+
+        let token_addr = env.register_stellar_asset_contract_v2(admin.clone()).address();
+        StellarAssetClient::new(&env, &token_addr).mint(&operator, &5_000_0000000i128);
+        StellarAssetClient::new(&env, &token_addr).mint(&client,   &1_000_0000000i128);
+
+        let cid = env.register(EnclaveAIContract, ());
+        let c   = EnclaveAIContractClient::new(&env, &cid);
+
+        c.initialize(&admin, &verifier, &1_000_0000000i128);
+
+        let node_id = c.register_node(
+            &operator,
+            &BytesN::from_array(&env, &[1u8; 32]),
+            &5_000_0000000i128,
+            &token_addr,
+        );
+
+        let task_id = c.submit_task(
+            &client,
+            &node_id,
+            &BytesN::from_array(&env, &[2u8; 32]),
+            &100_0000000i128,
+            &token_addr,
+        );
+
+        // Slash node: 20% of 5,000 = 1,000 slashed -> remaining 4,000
+        c.slash_node(&task_id);
+        let node = c.get_node(&node_id);
+        assert_eq!(node.stake, 4_000_0000000i128);
+        assert_eq!(node.tasks_failed, 1);
+    }
 }
