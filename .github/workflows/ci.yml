@@ -34,39 +34,15 @@ jobs:
             --package auranode-verifier \
             --package enclaveai-contract
 
-      - name: Run contract tests
+      - name: Run contract unit tests
         run: |
           cargo test \
             --package auranode-pool \
             --package auranode-verifier \
             --package enclaveai-contract
 
-  frontend:
-    name: Build Frontend
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: package-lock.json
-
-      - name: Install dependencies
-        run: npm ci --legacy-peer-deps
-
-      - name: Type check & build
-        working-directory: frontend
-        run: npm run build
-        env:
-          NEXT_PUBLIC_POOL_CONTRACT_ID: CDGW4Y626MRU3MSXH4HUKEQWIQS6UAKAOTZCE7PR7OVAUK5J7UDRFLXB
-          NEXT_PUBLIC_VERIFIER_CONTRACT_ID: CDT4P3FKFLT7K7R6S3VVDXTTDE4SKOOFN4C4LIU7TI37U7LSRX4TRJBS
-          NEXT_PUBLIC_SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
-
   node-daemon:
-    name: Build Node Daemon
+    name: Build & Test Node Daemon
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,5 +59,54 @@ jobs:
             target
           key: ${{ runner.os }}-daemon-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build node-daemon
-        run: cargo build --package node-daemon
+      - name: Build & test node-daemon
+        run: |
+          cargo build --package node-daemon
+          cargo test --package node-daemon
+
+  frontend:
+    name: Build & Test Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run frontend unit tests
+        working-directory: frontend
+        run: npm run test
+
+      - name: Type check & build
+        working-directory: frontend
+        run: npm run build
+        env:
+          NEXT_PUBLIC_POOL_CONTRACT_ID: CDGW4Y626MRU3MSXH4HUKEQWIQS6UAKAOTZCE7PR7OVAUK5J7UDRFLXB
+          NEXT_PUBLIC_VERIFIER_CONTRACT_ID: CDT4P3FKFLT7K7R6S3VVDXTTDE4SKOOFN4C4LIU7TI37U7LSRX4TRJBS
+          NEXT_PUBLIC_SOROBAN_RPC_URL: https://soroban-testnet.stellar.org
+
+  backend:
+    name: Test Backend API
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run backend tests
+        run: npx jest tests/integration/api.test.js --forceExit
