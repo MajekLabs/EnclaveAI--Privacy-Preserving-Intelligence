@@ -2,14 +2,10 @@ const request = require('supertest');
 const app = require('../../backend/src/server');
 
 describe('EnclaveAI API Integration Tests', () => {
-  let server;
-
   beforeAll(() => {
-    server = app.listen(3001);
-  });
-
-  afterAll(() => {
-    server.close();
+    if (app.initializeTEENodes) {
+      app.initializeTEENodes();
+    }
   });
 
   describe('Health Check', () => {
