@@ -1,0 +1,54 @@
+name: "💡 Feature Request"
+description: "Suggest a new feature, architecture improvement, or optimization for EnclaveAI"
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting a feature for EnclaveAI! Please describe the use case, motivation, and proposed architecture.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target Component
+      description: Where would this feature live?
+      options:
+        - Soroban Smart Contracts (contracts/auranode-pool, auranode-verifier)
+        - Compatibility Contract (smart-contracts/enclaveai-contract)
+        - Node Daemon & SGX Enclave Runner (node-daemon/)
+        - Noir ZK Circuits (circuits/)
+        - Frontend Web Application (frontend/)
+        - Backend Services & APIs (backend/)
+        - DevOps, Docker & CI/CD (.github/workflows/)
+        - Documentation & Developer Tooling
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement / Motivation
+      description: Is your feature request related to a problem or limitation?
+      placeholder: "Currently, node operators cannot partially unstake excess collateral without deregistering..."
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution / Technical Specification
+      description: Describe the design or technical approach you would like to see implemented.
+      placeholder: "Add an `unstake` function to `auranode-pool` with a 7-day cooldown period..."
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Describe any alternative solutions or workarounds you have considered.
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: "I am willing to submit a Pull Request to implement this feature"
