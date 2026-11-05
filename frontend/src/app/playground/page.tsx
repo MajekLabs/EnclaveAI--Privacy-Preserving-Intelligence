@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 import { Shield, Lock, Send, CheckCircle, AlertCircle, Loader2, Wallet } from "lucide-react";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { getAddress, signTransaction, isConnected } from "@stellar/freighter-api";
+import { Buffer } from "buffer";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -41,9 +42,7 @@ async function submitTaskViaFreighter(
   // For testnet demo we use the native XLM token address
   const nativeTokenId = StellarSdk.Asset.native().contractId(NETWORK_PASSPHRASE);
 
-  const hashBytes = typeof Buffer !== "undefined"
-    ? Buffer.from(payloadHash, "hex")
-    : Uint8Array.from(payloadHash.match(/.{1,2}/g)?.map((byte) => parseInt(byte, 16)) || []);
+  const hashBytes = Buffer.from(payloadHash, "hex");
 
   const tx = new StellarSdk.TransactionBuilder(account, {
     fee: "1000000", // 0.1 XLM max fee

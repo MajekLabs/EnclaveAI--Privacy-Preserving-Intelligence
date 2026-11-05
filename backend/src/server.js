@@ -39,8 +39,9 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // Initialize Stellar
-const server = new StellarSDK.Server(process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org');
-const networkPassphrase = StellarSDK.Networks.TESTNET;
+const HorizonServer = (StellarSDK && StellarSDK.Horizon && StellarSDK.Horizon.Server) || (StellarSDK && StellarSDK.Server);
+const server = HorizonServer ? new HorizonServer(process.env.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org') : null;
+const networkPassphrase = (StellarSDK && StellarSDK.Networks && StellarSDK.Networks.TESTNET) || 'Test SDF Network ; September 2015';
 
 // In-memory storage (replace with database in production)
 const processingRequests = new Map();
@@ -210,7 +211,14 @@ app.post('/api/stellar/validate', async (req, res) => {
       return res.status(400).json({ error: 'Transaction XDR required' });
     }
 
-    const transaction = new StellarSDK.Transaction(transactionXdr, networkPassphrase);
+    let transaction;
+    if (StellarSDK && typeof StellarSDK.TransactionBuilder?.fromXDR === 'function') {
+      transaction = StellarSDK.TransactionBuilder.fromXDR(transactionXdr, networkPassphrase);
+    } else if (StellarSDK && typeof StellarSDK.Transaction === 'function') {
+      transaction = new StellarSDK.Transaction(transactionXdr, networkPassphrase);
+    } else {
+      throw new Error('Transaction parser unavailable');
+    }
     
     // Validate transaction structure
     if (!transaction.operations || transaction.operations.length === 0) {
