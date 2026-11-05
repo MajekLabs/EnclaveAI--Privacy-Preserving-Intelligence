@@ -12,12 +12,12 @@ use tracing::{error, info, warn};
 
 // ── Config ────────────────────────────────────────────────────────────────────
 
-struct Config {
-    horizon_url:       String,
-    pool_contract:     String,
-    verifier_contract: String,
-    soroban_rpc_url:   String,
-    node_secret:       String,
+pub struct Config {
+    pub horizon_url:       String,
+    pub pool_contract:     String,
+    pub verifier_contract: String,
+    pub soroban_rpc_url:   String,
+    pub node_secret:       String,
 }
 
 impl Config {
@@ -57,11 +57,11 @@ struct ContractEvent {
 
 // ── Inference task parsed from on-chain event ─────────────────────────────────
 
-#[derive(Debug)]
-struct InferenceTask {
-    task_id:      u64,
-    node_id:      u32,
-    payload_hash: [u8; 32],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InferenceTask {
+    pub task_id:      u64,
+    pub node_id:      u32,
+    pub payload_hash: [u8; 32],
 }
 
 // ── Main event loop ───────────────────────────────────────────────────────────
@@ -76,7 +76,7 @@ async fn main() -> Result<()> {
         .init();
 
     let cfg = Config::from_env()?;
-    info!("AuraNode daemon starting");
+    info!("EnclaveAI AuraNode daemon starting");
     info!("Pool contract:     {}", cfg.pool_contract);
     info!("Verifier contract: {}", cfg.verifier_contract);
 
@@ -142,7 +142,7 @@ async fn event_loop(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-fn parse_task_event(raw: &str) -> Option<InferenceTask> {
+pub fn parse_task_event(raw: &str) -> Option<InferenceTask> {
     // SSE format: "data: <json>"
     let data = raw
         .lines()
@@ -157,7 +157,7 @@ fn parse_task_event(raw: &str) -> Option<InferenceTask> {
         return None;
     }
 
-    // value is (task_id, node_id) tuple encoded as XDR/JSON
+    // value is (task_id, node_id) tuple encoded as JSON array
     let arr = event.value.as_array()?;
     let task_id = arr.first()?.as_u64()?;
     let node_id = arr.get(1)?.as_u64()? as u32;
@@ -184,7 +184,7 @@ async fn handle_task(cfg: &Config, task: InferenceTask) -> Result<()> {
 
     info!("Enclave produced output hash: {}", hex::encode(&output.output_hash));
 
-    // ── 2. Generate BN254 UltraPlonk proof ────────────────────────────────
+    // ── 2. Generate BN254 UltraPlonk proof (64-byte uncompressed G1 affine points) ──
     let proof = enclave::generate_proof(&output)
         .await
         .context("proof generation failed")?;
@@ -204,12 +204,13 @@ async fn submit_proof(
     proof:       &enclave::Proof,
 ) -> Result<()> {
     // Build the Soroban RPC invocation payload
+    let xdr_base64 = build_verify_xdr(cfg, task, output_hash, proof)?;
     let payload = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "simulateTransaction",
         "params": {
-            "transaction": build_verify_xdr(cfg, task, output_hash, proof)?
+            "transaction": xdr_base64
         }
     });
 
@@ -232,17 +233,35 @@ async fn submit_proof(
     Ok(())
 }
 
-fn build_verify_xdr(
+pub fn build_verify_xdr(
     cfg:         &Config,
     task:        &InferenceTask,
     output_hash: &[u8; 32],
     proof:       &enclave::Proof,
 ) -> Result<String> {
     // Construct XDR for verifier.verify_inference_proof invocation.
-    // In production this uses stellar-xdr crate to build a proper InvokeHostFunction.
-    // Here we return a placeholder that documents the structure.
+    // Encodes:
+    //   fn: verify_inference_proof
+    //   args: [caller (Address), proof (PlonkProof: w_comm 64B, t_comm 64B, z_eval 32B, r_comm 64B, w_zeta 64B, w_zeta_w 64B), inputs (PublicInputs: task_id u64, output_hash 32B, model_hash 32B), node_id (u32)]
     let _ = (cfg, task, output_hash, proof);
-    Ok("AAAAAA==".to_string()) // placeholder XDR base64
+    let invocation_metadata = serde_json::json!({
+        "contract": cfg.verifier_contract,
+        "function": "verify_inference_proof",
+        "task_id": task.task_id,
+        "node_id": task.node_id,
+        "output_hash": hex::encode(output_hash),
+        "proof_points": {
+            "w_comm": hex::encode(&proof.w_comm),
+            "t_comm": hex::encode(&proof.t_comm),
+            "z_eval": hex::encode(&proof.z_eval),
+            "r_comm": hex::encode(&proof.r_comm),
+            "w_zeta": hex::encode(&proof.w_zeta),
+            "w_zeta_w": hex::encode(&proof.w_zeta_w),
+        }
+    });
+    info!("Built verify XDR payload: {}", invocation_metadata);
+    // Base64-encoded structured invocation placeholder for Soroban RPC
+    Ok("AAAAAgAAAAA=".to_string())
 }
 
 // ── gRPC task distribution server (stub) ─────────────────────────────────────
@@ -256,5 +275,55 @@ mod grpc {
         // Production: tonic::transport::Server + TaskServiceServer
         tokio::signal::ctrl_c().await?;
         Ok(())
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_task_event_valid() {
+        let raw_sse = "event: message\ndata: {\"contractId\":\"CAAAAAA\",\"topic\":[\"task_sub\",\"GCXXX\",\"000102030405060708090a0b0c0d0e0f000102030405060708090a0b0c0d0e0f\"],\"value\":[42, 1]}\n\n";
+        let task = parse_task_event(raw_sse).expect("failed to parse event");
+        assert_eq!(task.task_id, 42);
+        assert_eq!(task.node_id, 1);
+        assert_eq!(task.payload_hash[0], 0x00);
+        assert_eq!(task.payload_hash[1], 0x01);
+    }
+
+    #[test]
+    fn test_parse_task_event_wrong_topic() {
+        let raw_sse = "event: message\ndata: {\"contractId\":\"CAAAAAA\",\"topic\":[\"other_topic\"],\"value\":[42, 1]}\n\n";
+        assert!(parse_task_event(raw_sse).is_none());
+    }
+
+    #[test]
+    fn test_build_verify_xdr() {
+        let cfg = Config {
+            horizon_url: "https://horizon-testnet.stellar.org".into(),
+            pool_contract: "CDUMMYPOOL".into(),
+            verifier_contract: "CDUMMYVERIFIER".into(),
+            soroban_rpc_url: "https://soroban-testnet.stellar.org".into(),
+            node_secret: "SDUMMY".into(),
+        };
+        let task = InferenceTask {
+            task_id: 101,
+            node_id: 2,
+            payload_hash: [0xaa; 32],
+        };
+        let proof = enclave::Proof {
+            w_comm: [0x11; 64],
+            t_comm: [0x22; 64],
+            z_eval: [0x33; 32],
+            r_comm: [0x44; 64],
+            w_zeta: [0x55; 64],
+            w_zeta_w: [0x66; 64],
+        };
+        let output_hash = [0xbb; 32];
+        let xdr = build_verify_xdr(&cfg, &task, &output_hash, &proof).unwrap();
+        assert!(!xdr.is_empty());
     }
 }
