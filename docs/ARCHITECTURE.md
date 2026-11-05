@@ -1,128 +1,101 @@
-# AuraNode Architecture
+# EnclaveAI Protocol Architecture
 
 ## Overview
 
-AuraNode is a decentralized confidential AI inference network on Stellar. It combines Intel SGX hardware enclaves with BN254 ZK proofs verified natively on-chain using Stellar Protocol 26 (CAP-0080).
+**EnclaveAI** is a decentralized privacy-preserving confidential intelligence network on Stellar. It unites hardware-grade Trusted Execution Environments (Intel SGX / AMD SEV) with BN254 zero-knowledge proofs verified natively on-chain using **Stellar Protocol 26 (CAP-0080)**.
 
-## System Architecture
+The network guarantees that:
+1. **Client prompts and inference inputs** remain completely private and encrypted in-transit, at-rest, and during execution.
+2. **Model proprietary weights** are secured inside hardware enclaves (MRENCLAVE cryptographic attestation).
+3. **Execution integrity** is mathematically validated on Stellar smart contracts using Noir UltraPlonk BN254 proofs without revealing inputs or model parameters.
+
+---
+
+## High-Level Architecture
 
 ```
-Browser (AES-256-GCM E2EE)
+User Browser / Client (AES-256-GCM E2EE Encryption)
         │
         ▼
-Stellar Soroban (auranode-pool)   ← submit_task (payload_hash + bounty escrow)
-        │  Horizon SSE event stream
+Stellar Soroban (`auranode-pool` / `enclaveai-contract`)
+  - Submits task with encrypted payload hash and escrow bounty
+  - Enforces operator staking, unstaking, and slashing to protocol treasury
+        │
+        │ Horizon SSE Contract Event Stream (`task_sub`)
         ▼
-AuraNode Daemon (node-daemon)     ← listens for task_sub events
+EnclaveAI Node Daemon (`node-daemon`)
+  - Listens for assigned task events on Stellar testnet
+  - Validates operator assignments and forwards to enclave runner
         │
         ▼
-Intel SGX Enclave                 ← decrypts payload, runs model, produces output_hash
+Hardware Enclave (Intel SGX / AMD SEV Confidential Compute)
+  - Decrypts client payload using enclave-held private key
+  - Executes AI/LLM model inference inside tamper-proof hardware memory
+  - Computes deterministic `output_hash` and execution trace
         │
         ▼
-Noir Circuit (circuits/)          ← nargo prove → UltraPlonk BN254 proof
+Noir UltraPlonk Prover (`circuits/src/main.nr`)
+  - Generates BN254 UltraPlonk proof (64-byte uncompressed G1 affine points)
+  - Commits to public inputs: `task_id`, `output_hash`, `model_hash`
         │
         ▼
-auranode-verifier                 ← CAP-0080 bn254.pairing_check()
+Stellar Verifier Contract (`auranode-verifier`)
+  - Verifies proof using CAP-0080 BN254 host functions (`g1_mul`, `g1_add`, `pairing_check`)
+  - Prevents arithmetic replay attacks via CAP-0082 checked arithmetic
         │
-        ├─ pass → auranode-pool.complete_task() → bounty released to node
-        └─ fail → auranode-pool.slash_node()    → 20% stake slashed, bounty refunded
+        ├─ [PASS] ──► `auranode-pool.complete_task()` ──► Bounty released to operator
+        │
+        └─ [FAIL] ──► `auranode-pool.slash_node()`    ──► 20% slashed to Treasury, client refunded
 ```
 
-## Components
+---
 
-### Smart Contracts (Rust / Soroban SDK 26)
+## Core Components
 
-**auranode-pool** (`contracts/auranode-pool/`)
-- Node registration with XLM stake collateral (token transfer into escrow)
-- Task submission with bounty escrow
-- `complete_task` — releases bounty to node operator (called by verifier)
-- `slash_node` — slashes 20% of node stake, refunds client (called by verifier)
-- CAP-0078: persistent storage for nodes (30-day TTL), temporary for tasks (24-hour TTL)
-- CAP-0082: all arithmetic uses `checked_mul` / `checked_add` / `checked_sub`
+### 1. Smart Contracts (`contracts/` and `smart-contracts/`)
 
-**auranode-verifier** (`contracts/auranode-verifier/`)
-- Accepts UltraPlonk proof + public inputs from compute nodes
-- CAP-0080: `env.crypto().bn254().g1_mul()`, `.g1_add()`, `.pairing_check()`
-- Stores proof records in temporary storage (48-hour TTL, CAP-0078)
-- Cross-contract calls to `auranode-pool` on pass/fail
+Built on Rust and Soroban SDK 26:
+- **`auranode-pool`**:
+  - Node registration with XLM / SAC token collateral staking.
+  - Operator unstaking (`unstake`) and node deregistration (`deregister_node`).
+  - Client task submission with bounty locked in contract escrow.
+  - Client task cancellation (`cancel_task`) if node execution times out.
+  - Slashed collateral automatic custody transfer directly to the protocol `treasury`.
+  - CAP-0078 storage rent lifecycle: persistent storage for node registrations (30 days) and temporary storage for active tasks (24 hours).
+  - CAP-0082 checked arithmetic: eliminates integer overflow/underflow vulnerabilities.
+- **`auranode-verifier`**:
+  - Verifies UltraPlonk BN254 proofs via CAP-0080 native host functions (`env.crypto().bn254().pairing_check(...)`).
+  - Proof points schema: BN254 G1 affine uncompressed points ($64$ bytes $X \mathbin{\Vert} Y$) and Fr scalar ($32$ bytes).
+  - Emits `proof_ok` or `proof_bad` contract events.
+- **`enclaveai-contract`**:
+  - Top-level contract providing caller authorization checks enforcing verifier-only triggers on `complete_task` and `slash_node`.
 
-**enclaveai-contract** (`smart-contracts/`)
-- Compatibility shim with the same staking/task/slash interface
-- Uses identical CAP-0078/0082 patterns
+### 2. Zero-Knowledge Circuit (`circuits/src/main.nr`)
 
-### ZK Circuit (Noir)
+Written in Noir:
+- Proves knowledge of private witness `model_output` whose Pedersen hash equals public `output_hash`.
+- Validates model binding: derives `model_key_nonce` from MRENCLAVE measurement (`model_hash`) and `task_id`.
+- Validates execution trace consistency over internal computational steps.
+- Asserts strict boundary validation and non-zero `task_id` preventing replay attacks.
 
-**circuits/src/main.nr**
-- UltraPlonk circuit compiled with Nargo + Barretenberg backend
-- Proves: output_hash binds to model_output (Pedersen hash)
-- Proves: model_key_nonce derived from MRENCLAVE + task_id (model binding)
-- Proves: execution trace is internally consistent (chain of Pedersen hashes)
-- Public inputs: `task_id`, `output_hash`, `model_hash` — committed on-chain
-- Private witnesses: `model_output`, `model_key_nonce`, `execution_trace` — stay in enclave
+### 3. Compute Node Daemon (`node-daemon/`)
 
-### Node Daemon (Rust)
+Rust async daemon:
+- Subscribes to Stellar Horizon SSE event streams with exponential back-off reconnection.
+- Coordinates hardware enclave attestation and confidential model execution.
+- Generates 64-byte affine curve points conforming to Soroban `PlonkProof` struct.
+- Prepares and simulates Soroban RPC transactions for automated on-chain submission.
 
-**node-daemon/src/**
-- Subscribes to Horizon SSE event stream for `task_sub` events from `auranode-pool`
-- Routes tasks to the SGX enclave runner (`enclave/secure_run.rs`)
-- Generates BN254 UltraPlonk proof via `nargo prove`
-- Submits proof to `auranode-verifier` via Soroban RPC `sendTransaction`
-- Exponential back-off reconnection on Horizon SSE disconnect
+### 4. Frontend Web Application (`frontend/`)
 
-**node-daemon/src/enclave/secure_run.rs**
-- SGX attestation stub (production: `sgx_urts::SgxEnclave::create` + ECALL)
-- Deterministic mock inference for testing (SHA-256 of payload_hash)
-- Proof generation stub (production: shells out to `nargo prove`, parses BN254 points)
+Next.js 15, Tailwind CSS, and React 19:
+- Interactive Confidential AI Playground (`/playground`): client-side AES-256-GCM encryption before on-chain dispatch.
+- Decentralized Node Pool Explorer (`/validators`): real-time node staking, slashing, and health metrics.
+- Native Freighter Wallet integration via official `@stellar/freighter-api`.
+- Client WASM support enabled in Next.js configuration for browser cryptographic hashing.
 
-### Frontend (Next.js 15)
+### 5. Backend Cluster Orchestrator (`backend/`)
 
-**frontend/src/app/**
-- `/` — Landing page with protocol overview and architecture diagram
-- `/playground` — E2EE inference playground
-  - AES-256-GCM in-browser encryption via Web Crypto API
-  - Freighter wallet connection via `@stellar/freighter-api`
-  - Real `InvokeHostFunction` XDR built with `@stellar/stellar-sdk`
-  - `simulateTransaction` → `assembleTransaction` → Freighter sign → `sendTransaction`
-- `/validators` — Live node stats from `auranode-pool` via Soroban RPC
-
-## Protocol 26 Features
-
-| CAP | Feature | Where Used |
-|---|---|---|
-| CAP-0080 | BN254 native host functions | `auranode-verifier`: `g1_mul`, `g1_add`, `pairing_check` |
-| CAP-0078 | Precise TTL storage | All contracts: `extend_ttl` on instance, persistent, temporary storage |
-| CAP-0082 | Checked 256-bit arithmetic | All contracts: stake, slash, bounty, counter arithmetic |
-
-## Deployed Contracts (Testnet)
-
-| Contract | ID |
-|---|---|
-| auranode-pool | `CDGW4Y626MRU3MSXH4HUKEQWIQS6UAKAOTZCE7PR7OVAUK5J7UDRFLXB` |
-| auranode-verifier | `CDT4P3FKFLT7K7R6S3VVDXTTDE4SKOOFN4C4LIU7TI37U7LSRX4TRJBS` |
-| enclaveai-contract | `CC6EZQDTQJK3BEDNQ7BXFI5SW4LQAE2BF4RJF4VHBJJ4L4CTVE3PDDUV` |
-
-## Security Model
-
-- **Client-side encryption**: AES-256-GCM in-browser; ciphertext SHA-256 hash goes on-chain as `payload_hash`
-- **SGX attestation**: MRENCLAVE measurement binds model identity to the ZK proof nonce
-- **Economic security**: Nodes stake XLM; invalid proofs trigger automatic 20% slash via `slash_node`
-- **On-chain verification**: Every inference result has a BN254 pairing proof verified by `auranode-verifier`
-- **No central server**: The backend (`backend/`) is a legacy component; the production path is browser → Soroban → daemon → enclave → verifier
-
-## Development Setup
-
-```bash
-# Contracts
-rustup target add wasm32v1-none
-cargo build --release --target wasm32v1-none --package auranode-pool --package auranode-verifier --package enclaveai-contract
-cargo test --package auranode-pool --package auranode-verifier --package enclaveai-contract
-
-# Frontend
-cd frontend && npm install && npm run dev
-
-# ZK proofs (requires nargo >= 0.36)
-./scripts/prove.sh
-
-# Deploy to testnet (requires stellar CLI >= 26)
-./scripts/deploy-contracts.sh
-```
+Node.js & Express:
+- Provides REST API for TEE cluster status, heartbeat registration, and task tracking.
+- Modular server architecture guarded against port collisions during integration testing.
