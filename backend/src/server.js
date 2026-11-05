@@ -76,7 +76,9 @@ function initializeTEENodes() {
   ];
 
   nodes.forEach(node => {
-    teeNodes.set(node.id, new TEENode(node.id, node.publicKey, node.endpoint));
+    const teeNode = new TEENode(node.id, node.publicKey, node.endpoint);
+    teeNode.isOnline = true;
+    teeNodes.set(node.id, teeNode);
   });
 
   logger.info(`Initialized ${teeNodes.size} TEE nodes`);
@@ -300,11 +302,19 @@ app.use((req, res) => {
   res.status(404).json({ error: 'Endpoint not found' });
 });
 
-// Start server
-app.listen(PORT, () => {
-  logger.info(`EnclaveAI Backend Server running on port ${PORT}`);
+// Start server only when executed directly (prevents EADDRINUSE during integration tests)
+if (require.main === module) {
+  app.listen(PORT, () => {
+    logger.info(`EnclaveAI Backend Server running on port ${PORT}`);
+    initializeTEENodes();
+  });
+} else {
+  // Ensure sample TEE nodes are populated when app is imported for tests
   initializeTEENodes();
-});
+}
+app.initializeTEENodes = initializeTEENodes;
+app.teeNodes = teeNodes;
+app.processingRequests = processingRequests;
 
 // Graceful shutdown
 process.on('SIGTERM', () => {
