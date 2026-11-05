@@ -1,223 +1,115 @@
 # Contributing to EnclaveAI
 
-We welcome contributions to EnclaveAI! This document provides guidelines for contributors.
+Thank you for your interest in contributing to **EnclaveAI** — the privacy-preserving confidential intelligence network on Stellar! We are excited to collaborate with open-source developers, researchers, and cryptography enthusiasts.
+
+---
+
+## Code of Conduct
+
+All contributors and maintainers are expected to adhere to our [Code of Conduct](CODE_OF_CONDUCT.md). Please report any unacceptable behavior to the maintainers at `iyanumajekodunmi756@gmail.com`.
+
+---
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 18+
-- Rust 1.70+
-- Docker
-- Git
+- **Node.js**: v20.x or higher
+- **Rust Toolchain**: 1.80+ with `wasm32v1-none` or `wasm32-unknown-unknown`
+- **Stellar CLI**: 26.0+ (`cargo install --locked stellar-cli --features opt`)
+- **Noir Toolchain**: `nargo` >= 0.36 (`noirup`)
+- **Git** and **Docker**
 
-### Setup
+### Quick Setup
 
-1. Fork the repository
-2. Clone your fork
-3. Follow the setup instructions in `scripts/setup.sh`
-4. Create a new branch for your feature
+```bash
+# 1. Fork and clone the repository
+git clone https://github.com/<your-username>/EnclaveAI--Privacy-Preserving-Intelligence.git
+cd EnclaveAI--Privacy-Preserving-Intelligence
+
+# 2. Run automated environment setup
+bash scripts/setup.sh
+
+# 3. Launch local developer sandbox
+bash scripts/launch-sandbox.sh
+```
+
+---
+
+## Finding & Creating Issues
+
+We maintain active issue templates for the community:
+- [Bug Report Template](.github/ISSUE_TEMPLATE/bug_report.yml)
+- [Feature Request Template](.github/ISSUE_TEMPLATE/feature_request.yml)
+
+### Finding Something to Work On
+1. Check the [Issues tab](https://github.com/MajekLabs/EnclaveAI--Privacy-Preserving-Intelligence/issues).
+2. Filter for `good first issue` or `help wanted` tags.
+3. Leave a comment expressing your intent to work on the issue so maintainers can assign it to you.
+
+---
 
 ## Development Workflow
 
-### 1. Create a Branch
-
+### 1. Branch Naming
+Create a feature branch from `main`:
 ```bash
-git checkout -b feature/your-feature-name
+git checkout -b feat/describe-your-feature
+# or
+git checkout -b fix/describe-your-bug
 ```
 
-### 2. Make Changes
+### 2. Commit Message Convention
+We strictly follow [Conventional Commits](https://www.conventionalcommits.org/):
+```
+<type>(<scope>): <short imperative summary>
 
-- Follow the existing code style
-- Add tests for new functionality
-- Update documentation as needed
+[optional body]
 
-### 3. Test Your Changes
+[optional footer(s)]
+```
+- `feat`: A new feature (e.g. `feat(contracts): add operator unstaking mechanism`)
+- `fix`: A bug fix (e.g. `fix(daemon): correct BN254 G1 point schema`)
+- `docs`: Documentation only changes
+- `test`: Adding or updating tests
+- `refactor`: Code change that neither fixes a bug nor adds a feature
+- `ci`: Changes to CI/CD workflows and configuration
+- `chore`: Maintenance tasks, dependencies, branding
 
+### 3. Running Verification Suites
+Before submitting a PR, verify all components pass:
 ```bash
-# Frontend tests
-cd frontend && npm test
+# Run Soroban smart contract tests
+npm run test:contracts
 
-# Backend tests
-cd backend && npm test
+# Run frontend tests (Vitest)
+npm run test:frontend
 
-# Smart contract tests
-cd smart-contracts && cargo test
+# Run backend integration tests
+npm run test:backend
 
-# Integration tests
-npm run test:integration
+# Verify Noir ZK circuit
+npm run build:circuits
 ```
 
-### 4. Submit Pull Request
+---
 
-- Push your branch to your fork
-- Create a pull request to the main branch
-- Wait for code review
+## Pull Request Guidelines
 
-## Code Style
+1. Ensure your branch is rebased on the latest `main`.
+2. Fill out the [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md) completely.
+3. Link the associated issue (e.g. `Resolves #42`).
+4. Ensure CI passes all checks (`contracts`, `node-daemon`, `frontend`, `backend`).
+5. Maintainers will review and provide feedback promptly.
 
-### Frontend (React/TypeScript)
+---
 
-- Use TypeScript for all new code
-- Follow ESLint configuration
-- Use functional components with hooks
-- Prefer shadcn/ui components
-- Add proper JSDoc comments
+## Security Vulnerability Reporting
 
-### Backend (Node.js)
+If you discover a security vulnerability, please do NOT file a public issue. Follow our [Security Policy](SECURITY.md) and report confidentially to `iyanumajekodunmi756@gmail.com`.
 
-- Use async/await for asynchronous code
-- Follow ESLint configuration
-- Add proper error handling
-- Use Winston for logging
-- Add input validation with Joi
-
-### Smart Contracts (Rust)
-
-- Follow Rust naming conventions
-- Add comprehensive error handling
-- Include proper documentation
-- Use Soroban SDK best practices
-- Add unit tests for all functions
-
-## Testing
-
-### Unit Tests
-
-- Test individual functions and components
-- Mock external dependencies
-- Aim for high code coverage
-
-### Integration Tests
-
-- Test API endpoints
-- Test smart contract interactions
-- Test database operations
-
-### End-to-End Tests
-
-- Test complete user workflows
-- Test with real blockchain (testnet)
-- Test TEE node interactions
-
-## Documentation
-
-### Code Documentation
-
-- Add JSDoc comments to all public functions
-- Include parameter types and return values
-- Add usage examples
-
-### README Updates
-
-- Update feature descriptions
-- Update setup instructions
-- Update API documentation
-
-### API Documentation
-
-- Document all API endpoints
-- Include request/response examples
-- Document error codes
-
-## Security Considerations
-
-### Code Review
-
-- All changes require code review
-- Security-focused review for sensitive areas
-- Automated security scanning
-
-### Secrets Management
-
-- Never commit secrets to the repository
-- Use environment variables for configuration
-- Use secret management in production
-
-### Smart Contract Security
-
-- Formal verification for critical contracts
-- Security audit before mainnet deployment
-- Bug bounty program for vulnerabilities
-
-## Issue Reporting
-
-### Bug Reports
-
-- Use the issue template
-- Include reproduction steps
-- Include environment details
-- Add relevant logs
-
-### Feature Requests
-
-- Describe the use case
-- Include implementation suggestions
-- Consider security implications
-
-## Community Guidelines
-
-### Code of Conduct
-
-- Be respectful and inclusive
-- Focus on constructive feedback
-- Help others learn and grow
-- Follow the project's code of conduct
-
-### Communication
-
-- Use GitHub for technical discussions
-- Use Discord for general chat
-- Be patient with responses
-- Provide clear and concise messages
-
-## Release Process
-
-### Versioning
-
-- Use semantic versioning
-- Update CHANGELOG.md
-- Tag releases properly
-
-### Deployment
-
-- Test on staging first
-- Monitor deployment health
-- Have rollback plan ready
-- Update documentation
-
-## Recognition
-
-### Contributors
-
-- All contributors are recognized
-- Top contributors highlighted
-- Annual contributor awards
-
-### Contributions
-
-- Code contributions
-- Documentation improvements
-- Bug reports and fixes
-- Community support
-
-## Getting Help
-
-### Resources
-
-- Documentation: `/docs`
-- Examples: `/examples`
-- API Reference: `/docs/api`
-- Community: Discord
-
-### Support Channels
-
-- GitHub Issues: Bug reports and feature requests
-- Discord: General discussion and help
-- Email: security@enclave.ai (security issues only)
+---
 
 ## License
 
-By contributing to EnclaveAI, you agree that your contributions will be licensed under the MIT License.
-
-Thank you for contributing to EnclaveAI!
+By contributing to EnclaveAI, you agree that your contributions will be licensed under the [MIT License](LICENSE).
