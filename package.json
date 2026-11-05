@@ -1,17 +1,43 @@
 {
-  "name": "auranode",
-  "version": "1.0.0",
+  "name": "enclaveai",
+  "version": "1.1.0",
+  "description": "EnclaveAI - Privacy-Preserving Confidential AI Intelligence Network on Stellar (Protocol 26 & Noir UltraPlonk)",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MajekLabs/EnclaveAI--Privacy-Preserving-Intelligence.git"
+  },
+  "keywords": [
+    "stellar",
+    "soroban",
+    "confidential-computing",
+    "intel-sgx",
+    "tee",
+    "zero-knowledge",
+    "noir",
+    "bn254",
+    "cap-0080",
+    "ai-inference"
+  ],
+  "author": "MajekLabs",
+  "license": "MIT",
   "scripts": {
     "dev": "cd frontend && npm run dev",
     "build:frontend": "cd frontend && npm run build",
-    "build:contracts": "cargo build --release --target wasm32-unknown-unknown -p auranode-pool -p auranode-verifier",
+    "build:contracts": "cargo build --release --target wasm32v1-none -p auranode-pool -p auranode-verifier -p enclaveai-contract",
     "build:daemon": "cargo build --release -p node-daemon",
     "build:circuits": "cd circuits && nargo compile",
-    "test:contracts": "cargo test -p auranode-pool -p auranode-verifier",
+    "test:contracts": "cargo test --workspace",
+    "test:frontend": "cd frontend && npm test",
+    "test:backend": "cd backend && npm test",
+    "test:integration": "node tests/integration/api.test.js",
+    "lint:frontend": "cd frontend && npm run lint",
+    "lint:contracts": "cargo clippy --all-targets -- -D warnings",
+    "format:contracts": "cargo fmt --all -- --check",
     "sandbox": "bash scripts/launch-sandbox.sh"
   },
   "workspaces": [
-    "frontend"
+    "frontend",
+    "backend"
   ]
 }
